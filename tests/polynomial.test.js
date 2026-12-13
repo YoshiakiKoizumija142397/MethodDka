@@ -65,5 +65,16 @@ describe('Polynomial operations module', () => {
     const val = evalPoly(coeffs, new Complex(0, 1));
     expect(val.abs().toNumber()).toBeCloseTo(0);
   });
+
+  it('handles zero divisor in polyGCD and empty coefficients in evalPoly', () => {
+    const gcd = polyGCD([new Decimal(2), new Decimal(-4)], [new Decimal(0)], eps);
+    expect(getPolyDegree(gcd, eps)).toBe(1);
+    expect(gcd[0].toNumber()).toBeCloseTo(1);
+    expect(gcd[1].toNumber()).toBeCloseTo(-2);
+
+    const emptyVal = evalPoly([], new Complex(1, 1));
+    expect(emptyVal.re.toNumber()).toBe(0);
+    expect(emptyVal.im.toNumber()).toBe(0);
+  });
 });
 

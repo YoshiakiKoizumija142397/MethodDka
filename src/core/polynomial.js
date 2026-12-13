@@ -115,6 +115,9 @@ export function polyDivide(A_in, B_in, eps) {
 export function polyGCD(A_in, B_in, eps) {
   let A_curr = normalizePoly(A_in, eps);
   let B_curr = normalizePoly(B_in, eps);
+  if (B_curr.length === 1 && B_curr[0].abs().lte(eps)) {
+    return A_curr;
+  }
   const maxIter = Math.max(A_curr.length, B_curr.length) + 1;
   let iter = 0;
 
@@ -167,6 +170,9 @@ export function divideExactly(A, B, eps, label) {
  * @returns {Complex}
  */
 export function evalPoly(coeffs, z) {
+  if (!coeffs || coeffs.length === 0) {
+    return new Complex(0, 0);
+  }
   const zComplex = z instanceof Complex ? z : new Complex(z.re, z.im);
   let val = coeffs[0] instanceof Complex ? coeffs[0] : new Complex(coeffs[0].re, coeffs[0].im);
   for (let i = 1; i < coeffs.length; i++) {

@@ -1,25 +1,8 @@
 import Decimal from 'decimal.js';
-import { Complex } from '../core/complex.js';
-import {
-  trimLeadingZeros,
-  getPolyDegree,
-  derivativePoly,
-  normalizePoly,
-  polyDivide,
-  polyGCD,
-  divideExactly,
-  evalPoly
-} from '../core/polynomial.js';
-import { yunDecomposeIntegerPoly } from '../preprocess/integerGcd.js';
+import { getPolyDegree, normalizePoly } from '../core/polynomial.js';
 import { preprocessSquareFree } from '../preprocess/yun.js';
-import { estimateRootScale, generateAberthInitialValues } from '../solver/scaling.js';
-import {
-  normalizedResidual,
-  coefficientReconstructionResidual,
-  formatResidual,
-  formatRootDisplay,
-  formatImaginaryRoot
-} from '../verifier/residual.js';
+import { solveFactorDka, compareRoots } from '../solver/dka.js';
+import { normalizedResidual, coefficientReconstructionResidual } from '../verifier/residual.js';
 
 /**
  * Web Worker entry point for MethodDka computation.
@@ -32,23 +15,28 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     if (!data || data.type !== 'START') return;
 
     const {
-      degree,
       coeffs,
       maxIterations = 5000,
-      preTolerance = '1e-220',
+      preTolerance = '1e-250',
       solveTolerance = '1e-220',
-      residualTolerance = '1e-180'
+      residualTolerance = '1e-180',
+      stagnationDetection = true
     } = data;
 
     const preEps = new Decimal(preTolerance);
     const solveEps = new Decimal(solveTolerance);
     const resTol = new Decimal(residualTolerance);
-    const MAX_ITER = maxIterations;
 
     try {
-      // 1. Preprocessing phase (320 digits)
-      Decimal.set({ precision: 320 });
+      // 1. Preprocessing phase (600 digits)
+      Decimal.set({ precision: 600 });
       self.postMessage({ type: 'STATUS', phase: 'preprocessing' });
+
+      const normalizedInput = normalizePoly(coeffs, preEps);
+      const originalDegree = getPolyDegree(normalizedInput, preEps);
+      if (originalDegree < 1) {
+        throw new Error('Input polynomial must have degree at least 1');
+      }
 
       const diagnostics = [];
       const logger = (msg) => {
@@ -58,8 +46,8 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
 
       const gcdResult = preprocessSquareFree(coeffs, preEps, logger);
 
-      // 2. DKA Solver phase (260 digits)
-      Decimal.set({ precision: 260 });
+      // 2. DKA Solver phase (500 digits)
+      Decimal.set({ precision: 500 });
       self.postMessage({ type: 'STATUS', phase: 'solving', hasMultiplicity: gcdResult.hasMultiplicity });
 
       const factors = gcdResult.factors;
@@ -67,125 +55,60 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
       let nextRootId = 1;
       let totalIterations = 0;
       let convergedDegree = 0;
-      const originalDegree = degree;
 
       for (let fIdx = 0; fIdx < factors.length; fIdx++) {
         const factorData = factors[fIdx];
-        const activeCoeffs = factorData.poly.map(c => new Decimal(c.toString()));
-        const n = activeCoeffs.length - 1;
         const multiplicity = factorData.multiplicity;
 
-        // Monic normalization & Fujiwara root scaling
-        const monic = normalizePoly(activeCoeffs, solveEps);
-        const rootScale = estimateRootScale(monic);
-
-        let scalePower = new Decimal(1);
-        const scaledA = monic.map((coeff, index) => {
-          if (index > 0) scalePower = scalePower.mul(rootScale);
-          return new Complex(coeff.div(scalePower), 0);
+        const { roots, totalIterations: factorIter } = await solveFactorDka(factorData.poly, {
+          maxIterations,
+          tolerance: solveEps,
+          stagnationDetection,
+          onStep: (stepInfo) => {
+            if (stepInfo.iter % 5 === 0 || stepInfo.allConverged || stepInfo.iter === stepInfo.maxIter) {
+              const currentFactorConverged = stepInfo.convergedInFactor * multiplicity;
+              const currentTotalConverged = convergedDegree + currentFactorConverged;
+              self.postMessage({
+                type: 'PROGRESS',
+                factorIndex: fIdx,
+                totalFactors: factors.length,
+                multiplicity,
+                iter: stepInfo.iter,
+                maxIter: stepInfo.maxIter,
+                convergedDegree: currentTotalConverged,
+                totalDegree: originalDegree,
+                convergencePercent: (currentTotalConverged / originalDegree) * 100
+              });
+            }
+          }
         });
 
-        logger(`▶ DKA変数スケール (因子 ${fIdx + 1}/${factors.length}): x = ${rootScale.toExponential(6)} × y`);
+        totalIterations += factorIter;
+        convergedDegree += roots.filter(r => r.converged).length * multiplicity;
 
-        const z = generateAberthInitialValues(n, 1.5);
-        let iter = 1;
-
-        while (iter <= MAX_ITER) {
-          let allConverged = true;
-          const nextZ = new Array(n);
-
-          for (let i = 0; i < n; i++) {
-            if (z[i].converged) {
-              nextZ[i] = z[i];
-              continue;
-            }
-
-            const zi = new Complex(z[i].re, z[i].im);
-            const fVal = evalPoly(scaledA, zi);
-            let denom = new Complex(1, 0);
-
-            for (let j = 0; j < n; j++) {
-              if (i === j) continue;
-              const zj = new Complex(z[j].re, z[j].im);
-              denom = denom.mul(zi.sub(zj));
-            }
-
-            const delta = fVal.div(denom);
-            const scaledError = delta.abs();
-            const finalCorrection = scaledError.mul(rootScale);
-
-            if (scaledError.lte(solveEps)) {
-              nextZ[i] = {
-                ...z[i],
-                iter,
-                converged: true,
-                finalCorrection
-              };
-            } else {
-              allConverged = false;
-              const updated = zi.sub(delta);
-              nextZ[i] = {
-                re: updated.re,
-                im: updated.im,
-                iter,
-                converged: false,
-                finalCorrection
-              };
-            }
-          }
-
-          z.splice(0, n, ...nextZ);
-
-          const convergedInFactor = z.filter(r => r.converged).length * multiplicity;
-          const currentConvergence = ((convergedDegree + convergedInFactor) / originalDegree) * 100;
-
-          // Emit progress periodically
-          if (iter % 5 === 0 || allConverged || iter === MAX_ITER) {
-            self.postMessage({
-              type: 'PROGRESS',
-              factorIndex: fIdx,
-              totalFactors: factors.length,
+        roots.forEach(ans => {
+          for (let copy = 0; copy < multiplicity; copy++) {
+            results.push({
+              id: nextRootId++,
+              re: ans.re,
+              im: ans.im,
+              reStr: ans.re.toString(),
+              imStr: ans.im.toString(),
+              correctionStr: ans.finalCorrection.toExponential(4),
+              iterations: ans.iterations,
               multiplicity,
-              iter,
-              maxIter: MAX_ITER,
-              convergedDegree: convergedDegree + convergedInFactor,
-              totalDegree: originalDegree,
-              convergencePercent: currentConvergence
+              converged: ans.converged
             });
           }
-
-          if (allConverged || iter >= MAX_ITER) {
-            totalIterations += iter;
-            convergedDegree += convergedInFactor;
-
-            z.sort((a, b) => (a.re.sub(b.re).isNegative() ? -1 : 1));
-            z.forEach(ans => {
-              for (let copy = 0; copy < multiplicity; copy++) {
-                results.push({
-                  id: nextRootId++,
-                  re: ans.re.mul(rootScale),
-                  im: ans.im.mul(rootScale),
-                  reStr: ans.re.mul(rootScale).toString(),
-                  imStr: ans.im.mul(rootScale).toString(),
-                  finalCorrection: ans.finalCorrection,
-                  correctionStr: ans.finalCorrection.toExponential(4),
-                  iterations: ans.iter,
-                  multiplicity,
-                  converged: ans.converged,
-                  statusClass: ans.converged ? 'err-ok' : 'err-warn'
-                });
-              }
-            });
-            break;
-          }
-
-          iter++;
-        }
+        });
       }
 
       // 3. Verification phase
       self.postMessage({ type: 'STATUS', phase: 'verifying' });
-      results.sort((a, b) => (a.re.sub(b.re).isNegative() ? -1 : 1));
+      results.sort(compareRoots);
+      results.forEach((root, index) => {
+        root.id = index + 1;
+      });
 
       let residualPassCount = 0;
       const evaluatedRoots = results.map(root => {
@@ -193,14 +116,26 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
         const pass = res.lte(resTol);
         if (pass) residualPassCount++;
         return {
-          ...root,
-          normalizedResidualStr: res.toExponential(4),
-          residualPass: pass
+          id: root.id,
+          reStr: root.reStr,
+          imStr: root.imStr,
+          correctionStr: root.correctionStr,
+          normalizedResidualStr: res.isZero() ? '0' : res.toExponential(4),
+          iterations: root.iterations,
+          multiplicity: root.multiplicity,
+          converged: root.converged,
+          residualPass: pass,
+          statusClass: pass ? 'err-ok' : 'err-warn'
         };
       });
 
       const reconstructionResidual = coefficientReconstructionResidual(coeffs, results);
       const reconstructionPass = reconstructionResidual.lte(resTol);
+      if (!reconstructionPass) {
+        evaluatedRoots.forEach(root => {
+          root.statusClass = 'err-warn';
+        });
+      }
 
       self.postMessage({
         type: 'COMPLETE',
@@ -209,7 +144,7 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
         residualPassCount,
         totalDegree: originalDegree,
         totalIterations,
-        reconstructionResidualStr: reconstructionResidual.toExponential(4),
+        reconstructionResidualStr: reconstructionResidual.isZero() ? '0' : reconstructionResidual.toExponential(4),
         reconstructionPass,
         hasMultiplicity: gcdResult.hasMultiplicity,
         diagnostics
@@ -222,4 +157,3 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     }
   };
 }
-

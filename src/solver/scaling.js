@@ -31,26 +31,33 @@ export function estimateRootScale(monicCoeffs) {
  * @returns {{ re: Decimal, im: Decimal, iter: number, converged: boolean, finalCorrection: Decimal }[]}
  */
 export function generateAberthInitialValues(n, radius = 1.5) {
-  const R = radius instanceof Decimal ? radius : new Decimal(radius);
-  const pi = Decimal.acos(-1);
-  const initialRoots = [];
+  const prevPrecision = Decimal.precision;
+  // Cap trig precision to <= 260 digits so Decimal.cos/sin never exceed Decimal.js PI_PRECISION (1025)
+  Decimal.set({ precision: Math.min(prevPrecision, 260) });
+  try {
+    const R = radius instanceof Decimal ? radius : new Decimal(radius);
+    const pi = Decimal.acos(-1);
+    const initialRoots = [];
 
-  for (let k = 0; k < n; k++) {
-    const angle = new Decimal(2)
-      .mul(pi)
-      .mul(k)
-      .div(n)
-      .add(new Decimal(3).div(new Decimal(4).mul(n)));
+    for (let k = 0; k < n; k++) {
+      const angle = new Decimal(2)
+        .mul(pi)
+        .mul(k)
+        .div(n)
+        .add(new Decimal(3).div(new Decimal(4).mul(n)));
 
-    initialRoots.push({
-      re: R.mul(Decimal.cos(angle)),
-      im: R.mul(Decimal.sin(angle)),
-      iter: 0,
-      converged: false,
-      finalCorrection: new Decimal(Infinity)
-    });
+      initialRoots.push({
+        re: R.mul(Decimal.cos(angle)),
+        im: R.mul(Decimal.sin(angle)),
+        iter: 0,
+        converged: false,
+        finalCorrection: new Decimal(Infinity)
+      });
+    }
+
+    return initialRoots;
+  } finally {
+    Decimal.set({ precision: prevPrecision });
   }
-
-  return initialRoots;
 }
 

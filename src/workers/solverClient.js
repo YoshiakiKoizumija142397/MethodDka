@@ -14,9 +14,13 @@ export class SolverClient {
    * Starts polynomial calculation.
    *
    * @param {object} params
-   * @param {number} params.degree
+   * @param {number} [params.degree]
    * @param {string[]|number[]} params.coeffs
    * @param {number} [params.maxIterations=5000]
+   * @param {string|Decimal} [params.preTolerance]
+   * @param {string|Decimal} [params.solveTolerance]
+   * @param {string|Decimal} [params.residualTolerance]
+   * @param {boolean} [params.stagnationDetection=true]
    * @param {Function} [params.onProgress]
    * @param {Function} [params.onLog]
    * @param {Function} [params.onStatus]
@@ -27,15 +31,6 @@ export class SolverClient {
       throw new Error('A calculation is already in progress');
     }
     this.isCalculating = true;
-
-    const {
-      degree,
-      coeffs,
-      maxIterations = 5000,
-      onProgress = () => {},
-      onLog = () => {},
-      onStatus = () => {}
-    } = params;
 
     // Attempt to use Web Worker if available and not file:/// protocol
     const canUseWorker =
@@ -99,7 +94,11 @@ export class SolverClient {
           type: 'START',
           degree: params.degree,
           coeffs: params.coeffs,
-          maxIterations: params.maxIterations
+          maxIterations: params.maxIterations,
+          preTolerance: params.preTolerance?.toString(),
+          solveTolerance: params.solveTolerance?.toString(),
+          residualTolerance: params.residualTolerance?.toString(),
+          stagnationDetection: params.stagnationDetection
         });
       } catch (err) {
         this.isCalculating = false;
@@ -110,8 +109,13 @@ export class SolverClient {
 
   async _runInMainThread(params) {
     try {
+      if (params.onStatus) params.onStatus({ type: 'STATUS', phase: 'preprocessing' });
       const result = await solvePolynomial(params.coeffs, {
         maxIterations: params.maxIterations,
+        preTolerance: params.preTolerance,
+        solveTolerance: params.solveTolerance,
+        residualTolerance: params.residualTolerance,
+        stagnationDetection: params.stagnationDetection,
         logger: params.onLog,
         onProgress: (p) => {
           if (params.onProgress) {
@@ -121,7 +125,10 @@ export class SolverClient {
               totalFactors: p.totalFactors,
               multiplicity: p.multiplicity,
               iter: p.iter,
-              maxIter: p.maxIter
+              maxIter: p.maxIter,
+              convergedDegree: p.convergedDegree,
+              totalDegree: p.totalDegree,
+              convergencePercent: p.convergencePercent
             });
           }
         }
@@ -134,7 +141,7 @@ export class SolverClient {
         residualPassCount: result.residualPassCount,
         totalDegree: result.totalRoots,
         totalIterations: result.totalIterations,
-        reconstructionResidualStr: result.reconstructionResidual.toExponential(4),
+        reconstructionResidualStr: result.reconstructionResidualStr,
         reconstructionPass: result.reconstructionPass,
         hasMultiplicity: result.hasMultiplicity,
         diagnostics: result.diagnostics
@@ -153,4 +160,3 @@ export class SolverClient {
     this.isCalculating = false;
   }
 }
-

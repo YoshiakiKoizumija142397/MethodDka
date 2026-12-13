@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import Decimal from 'decimal.js';
 import { preprocessSquareFree } from '../src/preprocess/yun.js';
-import { yunDecomposeIntegerPoly } from '../src/preprocess/integerGcd.js';
+import { yunDecomposeIntegerPoly, divideIntegerPolyExactly } from '../src/preprocess/integerGcd.js';
 
 describe("Yun's square-free decomposition module", () => {
-  const eps = new Decimal('1e-220');
+  const eps = new Decimal('1e-250');
 
   it('decomposes multiple root polynomial (x^2 + 1)^2 = x^4 + 2x^2 + 1 using BigInt', () => {
     // P(x) = x^4 + 2x^2 + 1 has root +i (mult 2), -i (mult 2)
@@ -47,6 +47,23 @@ describe("Yun's square-free decomposition module", () => {
     const result = preprocessSquareFree(single, eps);
     expect(result.factors.length).toBe(1);
     expect(result.hasMultiplicity).toBe(false);
+  });
+
+  it('separates zero roots cleanly in floating-point Yun decomposition', () => {
+    // 1.5 * x * (x - 0.1)^2 * (x - 0.2) = 1.5x^4 - 0.6x^3 + 0.075x^2 - 0.003x
+    Decimal.set({ precision: 600 });
+    const coeffs = ['1.5', '-0.6', '0.075', '-0.003', '0'];
+    const result = preprocessSquareFree(coeffs, eps);
+    expect(result.hasMultiplicity).toBe(true);
+    const totalDeg = result.factors.reduce((sum, f) => sum + (f.poly.length - 1) * f.multiplicity, 0);
+    expect(totalDeg).toBe(4);
+    const zeroFactor = result.factors.find(f => f.poly.length === 2 && f.poly[1].isZero());
+    expect(zeroFactor).toBeDefined();
+    expect(zeroFactor.multiplicity).toBe(1);
+  });
+
+  it('throws on non-zero remainder in divideIntegerPolyExactly', () => {
+    expect(() => divideIntegerPolyExactly([1n, 0n, 2n], [1n, -1n], 'Test division')).toThrow();
   });
 });
 

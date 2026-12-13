@@ -11,6 +11,10 @@ import { Complex, c_add, c_sub, c_mul, c_abs } from '../core/complex.js';
  * @returns {Decimal}
  */
 export function normalizedResidual(coefficients, real, imaginary) {
+  if (!coefficients || coefficients.length === 0 || coefficients.every(c => new Decimal(c).isZero())) {
+    throw new Error('Cannot compute normalized residual for a zero polynomial');
+  }
+
   const z = new Complex(real, imaginary);
   const zMagnitude = z.abs();
 
@@ -24,7 +28,7 @@ export function normalizedResidual(coefficients, real, imaginary) {
   }
 
   if (denominator.isZero()) {
-    throw new Error('Cannot compute normalized residual for a zero polynomial');
+    return new Decimal(0);
   }
 
   return value.abs().div(denominator);
@@ -53,7 +57,9 @@ export function coefficientReconstructionResidual(coefficients, roots) {
   let reconstructed = [new Complex(1, 0)];
 
   roots.forEach(root => {
-    const rootValue = new Complex(root.re ?? root.reStr, root.im ?? root.imStr);
+    const reVal = root.re instanceof Decimal ? root.re : (root.reStr ?? root.re);
+    const imVal = root.im instanceof Decimal ? root.im : (root.imStr ?? root.im);
+    const rootValue = new Complex(reVal, imVal);
     const next = Array.from({ length: reconstructed.length + 1 }, () => new Complex(0, 0));
     reconstructed.forEach((coeff, index) => {
       next[index] = next[index].add(coeff);
@@ -82,7 +88,7 @@ export function coefficientReconstructionResidual(coefficients, roots) {
 }
 
 /**
- * Formats a root's real part to significant digits (default 180 digits for v3.5.0) in exponential format.
+ * Formats a root's real part to significant digits (default 180 digits for v3.6.1) in exponential format.
  * @param {Decimal|string|number} value
  * @param {number} [digits=180]
  * @returns {string}
@@ -95,7 +101,7 @@ export function formatRootDisplay(value, digits = 180) {
 }
 
 /**
- * Formats a root's imaginary part rounded to 10^-digits (default 180 decimal places for v3.5.0).
+ * Formats a root's imaginary part rounded to 10^-digits (default 180 decimal places for v3.6.1).
  * @param {Decimal|string|number} value
  * @param {number} [digits=180]
  * @returns {string}

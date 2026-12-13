@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 
-Decimal.set({ precision: 260 });
+Decimal.set({ precision: 500 });
 
 // 簡易テスト: 20次ウィルキンソンで新ロジックの動作確認
 const STRICT_TOLERANCE = new Decimal('1e-220');

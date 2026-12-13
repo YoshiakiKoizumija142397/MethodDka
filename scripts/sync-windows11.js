@@ -15,7 +15,6 @@ const filesToSync = [
   'index.html',
   'help.html',
   'privacy.html',
-  'REQUIREMENTS.md',
   'README.md',
   'package.json'
 ];

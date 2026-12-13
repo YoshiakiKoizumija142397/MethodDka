@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import Decimal from 'decimal.js';
 import { Complex, c_add, c_sub, c_mul, c_div, c_abs } from '../src/core/complex.js';
 
-describe('Complex numbers module (260-digit precision capability)', () => {
+describe('Complex numbers module (500-digit precision capability)', () => {
   it('supports basic arithmetic operations', () => {
     const a = new Complex(3, 4);
     const b = new Complex(1, 2);
@@ -28,8 +28,8 @@ describe('Complex numbers module (260-digit precision capability)', () => {
     expect(a.abs().toNumber()).toBe(5);
   });
 
-  it('calculates with 260-digit extended precision', () => {
-    Decimal.set({ precision: 260 });
+  it('calculates with 500-digit extended precision', () => {
+    Decimal.set({ precision: 500 });
     const one = new Decimal(1);
     const three = new Decimal(3);
     const sqrt3 = three.sqrt();
@@ -40,13 +40,13 @@ describe('Complex numbers module (260-digit precision capability)', () => {
     const z = new Complex(half, halfSqrt3);
 
     const modulus = z.abs();
-    expect(modulus.sub(1).abs().toNumber()).toBeLessThan(1e-250);
+    expect(modulus.sub(1).abs().lt('1e-480')).toBe(true);
 
     // z^3 should equal -1
     const z2 = z.mul(z);
     const z3 = z2.mul(z);
-    expect(z3.re.add(1).abs().toNumber()).toBeLessThan(1e-250);
-    expect(z3.im.abs().toNumber()).toBeLessThan(1e-250);
+    expect(z3.re.add(1).abs().lt('1e-480')).toBe(true);
+    expect(z3.im.abs().lt('1e-480')).toBe(true);
   });
 
   it('maintains backward-compatible functional helpers', () => {
